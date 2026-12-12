@@ -422,6 +422,9 @@
     setControlsEnabled(false);
     setInterval(render, 500);
     render();
+    try {
+      window.resizeTo(340, 230);
+    } catch (_) {}
   </script>
   <script>
     if ("serviceWorker" in navigator) {
