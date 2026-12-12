@@ -20,6 +20,22 @@
       padding: 10px;
       user-select: none;
     }
+    .auth-bar {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+      font-size: 11px;
+      color: #a1a1aa;
+    }
+    .auth-email {
+      max-width: 190px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
     .sub {
       font-size: 10px;
       color: #a1a1aa;
@@ -33,6 +49,7 @@
       font-weight: 700;
       line-height: 1.1;
       margin: 4px 0 8px;
+      text-align: center;
     }
     .done { color: #4ade80; }
     .controls {
@@ -51,6 +68,7 @@
       cursor: pointer;
     }
     button:hover { background: #2f2f38; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
     button.primary { background: #2563eb; border-color: #2563eb; }
     button.primary:hover { background: #1d4ed8; }
     .goal-box {
@@ -58,6 +76,7 @@
       display: flex;
       gap: 5px;
       align-items: center;
+      justify-content: center;
       font-size: 11px;
       color: #a1a1aa;
     }
@@ -66,6 +85,12 @@
 </head>
 <body>
   <div id="widget">
+    <div class="auth-bar" id="authBar">
+      <span class="auth-email" id="authStatus">Chưa đăng nhập</span>
+      <button id="loginBtn" type="button">Đăng nhập Google</button>
+      <button id="logoutBtn" type="button" style="display: none;">Đăng xuất</button>
+    </div>
+
     <div class="sub" id="statusText">CẦN TẬP TRUNG THÊM</div>
     <div class="timer" id="display">05:00:00</div>
 
@@ -86,7 +111,21 @@
 
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-    import { getDatabase, ref, set, onValue } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+    import {
+      getAuth,
+      GoogleAuthProvider,
+      signInWithPopup,
+      signInWithRedirect,
+      getRedirectResult,
+      signOut,
+      onAuthStateChanged
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+    import {
+      getDatabase,
+      ref,
+      set,
+      onValue
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
 
     const firebaseConfig = {
       apiKey: "AIzaSyCh2xYBXffBr_p1RLNVfdmBZYmyyM46aps",
@@ -100,12 +139,17 @@
     };
 
     const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
     const db = getDatabase(app);
-    const focusRef = ref(db, "dailyFocus");
+    const provider = new GoogleAuthProvider();
 
     const DEFAULT_GOAL_MINUTES = 300;
 
     const widgetEl = document.getElementById("widget");
+    const authBar = document.getElementById("authBar");
+    const authStatusEl = document.getElementById("authStatus");
+    const loginBtn = document.getElementById("loginBtn");
+    const logoutBtn = document.getElementById("logoutBtn");
     const displayEl = document.getElementById("display");
     const statusEl = document.getElementById("statusText");
     const toggleBtn = document.getElementById("toggleBtn");
@@ -116,6 +160,9 @@
     const goalBox = document.getElementById("goalBox");
     const goalInput = document.getElementById("goalInput");
     const saveGoalBtn = document.getElementById("saveGoalBtn");
+
+    let currentFocusRef = null;
+    let unsubscribeFocus = null;
 
     function todayKey() {
       const now = new Date();
@@ -144,9 +191,25 @@
       return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
     }
 
+    function setControlsEnabled(enabled) {
+      toggleBtn.disabled = !enabled;
+      minus5Btn.disabled = !enabled;
+      plus5Btn.disabled = !enabled;
+      resetBtn.disabled = !enabled;
+      saveGoalBtn.disabled = !enabled;
+      goalInput.disabled = !enabled;
+    }
+
     function render() {
       const rem = computeRemaining(state);
       displayEl.textContent = formatHMS(rem);
+
+      if (!currentFocusRef) {
+        statusEl.textContent = "ĐĂNG NHẬP GOOGLE ĐỂ ĐỒNG BỘ";
+        displayEl.classList.remove("done");
+        toggleBtn.textContent = "Bắt đầu";
+        return;
+      }
 
       if (rem <= 0) {
         statusEl.textContent = "ĐÃ HOÀN THÀNH MỤC TIÊU";
@@ -159,10 +222,18 @@
       }
     }
 
+    async function persistState(nextState) {
+      state = nextState;
+      render();
+      if (!currentFocusRef) return;
+      await set(currentFocusRef, nextState);
+    }
+
     function adjustMinutes(deltaMin) {
+      if (!currentFocusRef) return;
       const rem = computeRemaining(state);
       const nextRem = Math.max(0, rem + deltaMin * 60);
-      set(focusRef, {
+      persistState({
         ...state,
         date: todayKey(),
         remainingSeconds: nextRem,
@@ -170,28 +241,92 @@
       });
     }
 
-    onValue(focusRef, (snap) => {
-      const val = snap.val();
-      if (!val) return;
-      if (val.date !== todayKey()) {
-        set(focusRef, {
-          date: todayKey(),
-          goalSeconds: val.goalSeconds || DEFAULT_GOAL_MINUTES * 60,
-          remainingSeconds: val.goalSeconds || DEFAULT_GOAL_MINUTES * 60,
-          isRunning: false,
-          lastUpdatedMs: Date.now()
-        });
+    getRedirectResult(auth).catch((err) => {
+      console.error("Redirect sign-in error:", err);
+    });
+
+    loginBtn.addEventListener("click", async () => {
+      try {
+        await signInWithPopup(auth, provider);
+      } catch (err) {
+        if (
+          err.code === "auth/popup-blocked" ||
+          err.code === "auth/operation-not-supported-in-this-environment"
+        ) {
+          await signInWithRedirect(auth, provider);
+        } else {
+          console.error("Google sign-in error:", err);
+        }
+      }
+    });
+
+    logoutBtn.addEventListener("click", async () => {
+      await signOut(auth);
+    });
+
+    onAuthStateChanged(auth, (user) => {
+      if (unsubscribeFocus) {
+        unsubscribeFocus();
+        unsubscribeFocus = null;
+      }
+
+      if (!user) {
+        currentFocusRef = null;
+        authStatusEl.textContent = "Chưa đăng nhập";
+        loginBtn.style.display = "inline-block";
+        logoutBtn.style.display = "none";
+        setControlsEnabled(false);
+        render();
         return;
       }
-      state = val;
-      goalInput.value = Math.round((state.goalSeconds || DEFAULT_GOAL_MINUTES * 60) / 60);
-      render();
+
+      currentFocusRef = ref(db, `users/${user.uid}/dailyFocus`);
+      authStatusEl.textContent = user.email || user.uid;
+      authStatusEl.title = user.email || user.uid;
+      loginBtn.style.display = "none";
+      logoutBtn.style.display = "inline-block";
+      setControlsEnabled(true);
+
+      unsubscribeFocus = onValue(currentFocusRef, (snap) => {
+        const val = snap.val();
+        if (!val) {
+          const fresh = {
+            date: todayKey(),
+            goalSeconds: DEFAULT_GOAL_MINUTES * 60,
+            remainingSeconds: DEFAULT_GOAL_MINUTES * 60,
+            isRunning: false,
+            lastUpdatedMs: Date.now()
+          };
+          state = fresh;
+          goalInput.value = DEFAULT_GOAL_MINUTES;
+          set(currentFocusRef, fresh);
+          render();
+          return;
+        }
+
+        if (val.date !== todayKey()) {
+          const resetToday = {
+            date: todayKey(),
+            goalSeconds: val.goalSeconds || DEFAULT_GOAL_MINUTES * 60,
+            remainingSeconds: val.goalSeconds || DEFAULT_GOAL_MINUTES * 60,
+            isRunning: false,
+            lastUpdatedMs: Date.now()
+          };
+          set(currentFocusRef, resetToday);
+          return;
+        }
+
+        state = val;
+        goalInput.value = Math.round((state.goalSeconds || DEFAULT_GOAL_MINUTES * 60) / 60);
+        render();
+      });
     });
 
     toggleBtn.addEventListener("click", () => {
+      if (!currentFocusRef) return;
       const rem = computeRemaining(state);
       if (rem <= 0) return;
-      set(focusRef, {
+      persistState({
         ...state,
         date: todayKey(),
         remainingSeconds: rem,
@@ -204,7 +339,8 @@
     plus5Btn.addEventListener("click", () => adjustMinutes(5));
 
     resetBtn.addEventListener("click", () => {
-      set(focusRef, {
+      if (!currentFocusRef) return;
+      persistState({
         ...state,
         date: todayKey(),
         remainingSeconds: state.goalSeconds,
@@ -214,10 +350,11 @@
     });
 
     saveGoalBtn.addEventListener("click", () => {
+      if (!currentFocusRef) return;
       const mins = Math.max(1, parseInt(goalInput.value || String(DEFAULT_GOAL_MINUTES), 10));
       const newGoalSec = mins * 60;
       const alreadySpent = Math.max(0, state.goalSeconds - computeRemaining(state));
-      set(focusRef, {
+      persistState({
         ...state,
         date: todayKey(),
         goalSeconds: newGoalSec,
@@ -243,28 +380,31 @@
       document.querySelectorAll("style").forEach((s) => {
         pipWin.document.head.appendChild(s.cloneNode(true));
       });
+      authBar.style.display = "none";
       goalBox.style.display = "none";
       pipBtn.textContent = "Đóng nổi";
       pipWin.document.body.appendChild(widgetEl);
 
       pipWin.addEventListener("pagehide", () => {
+        authBar.style.display = "flex";
         goalBox.style.display = "flex";
         pipBtn.textContent = "Nổi";
         document.body.appendChild(widgetEl);
       });
     });
 
+    setControlsEnabled(false);
     setInterval(render, 500);
     render();
   </script>
-<script>
-  if ("serviceWorker" in navigator) {
-    window.addEventListener("load", () => {
-      navigator.serviceWorker.register("./sw.js").catch((err) => {
-        console.log("SW register failed:", err);
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch((err) => {
+          console.log("SW register failed:", err);
+        });
       });
-    });
-  }
-</script>
+    }
+  </script>
 </body>
 </html>
