@@ -364,6 +364,13 @@
       });
     });
 
+   const standbyNote = document.createElement("div");
+    standbyNote.id = "standbyNote";
+    standbyNote.className = "sub";
+    standbyNote.style.display = "none";
+    standbyNote.textContent = "Đang ở cửa sổ nổi — bấm nút — trên góc cửa sổ để thu gọn xuống taskbar";
+    document.body.appendChild(standbyNote);
+
     pipBtn.addEventListener("click", async () => {
       if (!("documentPictureInPicture" in window)) {
         alert("Trình duyệt chưa hỗ trợ Picture-in-Picture tài liệu. Hãy dùng Chrome/Edge bản mới.");
@@ -373,26 +380,45 @@
         window.documentPictureInPicture.window.close();
         return;
       }
+
       const pipWin = await window.documentPictureInPicture.requestWindow({
         width: 240,
         height: 115
       });
+
       document.querySelectorAll("style").forEach((s) => {
         pipWin.document.head.appendChild(s.cloneNode(true));
       });
+
       authBar.style.display = "none";
       goalBox.style.display = "none";
       pipBtn.textContent = "Đóng nổi";
       pipWin.document.body.appendChild(widgetEl);
+
+      document.documentElement.style.background = "transparent";
+      document.body.style.background = "transparent";
+      document.body.style.minHeight = "auto";
+      standbyNote.style.display = "block";
+      window.blur();
 
       pipWin.addEventListener("pagehide", () => {
         authBar.style.display = "flex";
         goalBox.style.display = "flex";
         pipBtn.textContent = "Nổi";
         document.body.appendChild(widgetEl);
+
+        document.documentElement.style.background = "";
+        document.body.style.background = "#111114";
+        document.body.style.minHeight = "100vh";
+        standbyNote.style.display = "none";
       });
     });
 
+    window.addEventListener("beforeunload", (e) => {
+      if (!state.isRunning) return;
+      e.preventDefault();
+      e.returnValue = "";
+    });
     setControlsEnabled(false);
     setInterval(render, 500);
     render();
