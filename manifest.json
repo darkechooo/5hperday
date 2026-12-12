@@ -1,7 +1,7 @@
 {
   "name": "Daily Focus Countdown",
   "short_name": "Focus 5h",
-  "start_url": "./5hperday.html",
+  "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
   "background_color": "#111114",
