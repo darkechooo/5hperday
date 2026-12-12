@@ -1,0 +1,16 @@
+{
+  "name": "Daily Focus Countdown",
+  "short_name": "Focus 5h",
+  "start_url": "./5hperday.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#111114",
+  "theme_color": "#111114",
+  "icons": [
+    {
+      "src": "https://cdn-icons-png.flaticon.com/512/2088/2088617.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

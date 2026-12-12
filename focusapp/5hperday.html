@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Daily Focus Countdown</title>
+  <link rel="manifest" href="./manifest.json">
+  <meta name="theme-color" content="#111114">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #111114;
+      color: #f4f4f5;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 10px;
+      user-select: none;
+    }
+    .sub {
+      font-size: 10px;
+      color: #a1a1aa;
+      margin-bottom: 2px;
+      letter-spacing: 0.4px;
+      text-align: center;
+    }
+    .timer {
+      font-family: "Consolas", "Courier New", monospace;
+      font-size: clamp(26px, 9vw, 44px);
+      font-weight: 700;
+      line-height: 1.1;
+      margin: 4px 0 8px;
+    }
+    .done { color: #4ade80; }
+    .controls {
+      display: flex;
+      gap: 5px;
+      flex-wrap: wrap;
+      justify-content: center;
+    }
+    button, input {
+      background: #232329;
+      color: #f4f4f5;
+      border: 1px solid #34343d;
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    button:hover { background: #2f2f38; }
+    button.primary { background: #2563eb; border-color: #2563eb; }
+    button.primary:hover { background: #1d4ed8; }
+    .goal-box {
+      margin-top: 8px;
+      display: flex;
+      gap: 5px;
+      align-items: center;
+      font-size: 11px;
+      color: #a1a1aa;
+    }
+    input { width: 56px; text-align: center; cursor: text; }
+  </style>
+</head>
+<body>
+  <div id="widget">
+    <div class="sub" id="statusText">CẦN TẬP TRUNG THÊM</div>
+    <div class="timer" id="display">05:00:00</div>
+
+    <div class="controls">
+      <button class="primary" id="toggleBtn">Bắt đầu</button>
+      <button id="minus5Btn">-5p</button>
+      <button id="plus5Btn">+5p</button>
+      <button id="resetBtn">Đặt lại</button>
+      <button id="pipBtn" title="Mở cửa sổ nổi luôn trên cùng">Nổi</button>
+    </div>
+
+    <div class="goal-box" id="goalBox">
+      <span>Mục tiêu (phút):</span>
+      <input type="number" id="goalInput" min="1" max="1440" value="300" />
+      <button id="saveGoalBtn">Lưu</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import { getDatabase, ref, set, onValue } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyCh2xYBXffBr_p1RLNVfdmBZYmyyM46aps",
+      authDomain: "hperday-7a3b4.firebaseapp.com",
+      databaseURL: "https://hperday-7a3b4-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "hperday-7a3b4",
+      storageBucket: "hperday-7a3b4.firebasestorage.app",
+      messagingSenderId: "626756803380",
+      appId: "1:626756803380:web:78247c06a0b2f54c786361",
+      measurementId: "G-C6PT7EF10P"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+    const focusRef = ref(db, "dailyFocus");
+
+    const DEFAULT_GOAL_MINUTES = 300;
+
+    const widgetEl = document.getElementById("widget");
+    const displayEl = document.getElementById("display");
+    const statusEl = document.getElementById("statusText");
+    const toggleBtn = document.getElementById("toggleBtn");
+    const minus5Btn = document.getElementById("minus5Btn");
+    const plus5Btn = document.getElementById("plus5Btn");
+    const resetBtn = document.getElementById("resetBtn");
+    const pipBtn = document.getElementById("pipBtn");
+    const goalBox = document.getElementById("goalBox");
+    const goalInput = document.getElementById("goalInput");
+    const saveGoalBtn = document.getElementById("saveGoalBtn");
+
+    function todayKey() {
+      const now = new Date();
+      return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    }
+
+    let state = {
+      date: todayKey(),
+      goalSeconds: DEFAULT_GOAL_MINUTES * 60,
+      remainingSeconds: DEFAULT_GOAL_MINUTES * 60,
+      isRunning: false,
+      lastUpdatedMs: Date.now()
+    };
+
+    function computeRemaining(s) {
+      if (s.date !== todayKey()) return s.goalSeconds;
+      if (!s.isRunning) return Math.max(0, s.remainingSeconds);
+      const elapsedSec = Math.floor((Date.now() - s.lastUpdatedMs) / 1000);
+      return Math.max(0, s.remainingSeconds - elapsedSec);
+    }
+
+    function formatHMS(totalSec) {
+      const h = Math.floor(totalSec / 3600);
+      const m = Math.floor((totalSec % 3600) / 60);
+      const s = totalSec % 60;
+      return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+    }
+
+    function render() {
+      const rem = computeRemaining(state);
+      displayEl.textContent = formatHMS(rem);
+
+      if (rem <= 0) {
+        statusEl.textContent = "ĐÃ HOÀN THÀNH MỤC TIÊU";
+        displayEl.classList.add("done");
+        toggleBtn.textContent = "Bắt đầu";
+      } else {
+        displayEl.classList.remove("done");
+        statusEl.textContent = state.isRunning ? "ĐANG TẬP TRUNG • CÒN THIẾU" : "ĐÃ TẠM DỪNG • CÒN THIẾU";
+        toggleBtn.textContent = state.isRunning ? "Tạm dừng" : "Bắt đầu";
+      }
+    }
+
+    function adjustMinutes(deltaMin) {
+      const rem = computeRemaining(state);
+      const nextRem = Math.max(0, rem + deltaMin * 60);
+      set(focusRef, {
+        ...state,
+        date: todayKey(),
+        remainingSeconds: nextRem,
+        lastUpdatedMs: Date.now()
+      });
+    }
+
+    onValue(focusRef, (snap) => {
+      const val = snap.val();
+      if (!val) return;
+      if (val.date !== todayKey()) {
+        set(focusRef, {
+          date: todayKey(),
+          goalSeconds: val.goalSeconds || DEFAULT_GOAL_MINUTES * 60,
+          remainingSeconds: val.goalSeconds || DEFAULT_GOAL_MINUTES * 60,
+          isRunning: false,
+          lastUpdatedMs: Date.now()
+        });
+        return;
+      }
+      state = val;
+      goalInput.value = Math.round((state.goalSeconds || DEFAULT_GOAL_MINUTES * 60) / 60);
+      render();
+    });
+
+    toggleBtn.addEventListener("click", () => {
+      const rem = computeRemaining(state);
+      if (rem <= 0) return;
+      set(focusRef, {
+        ...state,
+        date: todayKey(),
+        remainingSeconds: rem,
+        isRunning: !state.isRunning,
+        lastUpdatedMs: Date.now()
+      });
+    });
+
+    minus5Btn.addEventListener("click", () => adjustMinutes(-5));
+    plus5Btn.addEventListener("click", () => adjustMinutes(5));
+
+    resetBtn.addEventListener("click", () => {
+      set(focusRef, {
+        ...state,
+        date: todayKey(),
+        remainingSeconds: state.goalSeconds,
+        isRunning: false,
+        lastUpdatedMs: Date.now()
+      });
+    });
+
+    saveGoalBtn.addEventListener("click", () => {
+      const mins = Math.max(1, parseInt(goalInput.value || String(DEFAULT_GOAL_MINUTES), 10));
+      const newGoalSec = mins * 60;
+      const alreadySpent = Math.max(0, state.goalSeconds - computeRemaining(state));
+      set(focusRef, {
+        ...state,
+        date: todayKey(),
+        goalSeconds: newGoalSec,
+        remainingSeconds: Math.max(0, newGoalSec - alreadySpent),
+        isRunning: false,
+        lastUpdatedMs: Date.now()
+      });
+    });
+
+    pipBtn.addEventListener("click", async () => {
+      if (!("documentPictureInPicture" in window)) {
+        alert("Trình duyệt chưa hỗ trợ Picture-in-Picture tài liệu. Hãy dùng Chrome/Edge bản mới.");
+        return;
+      }
+      if (window.documentPictureInPicture.window) {
+        window.documentPictureInPicture.window.close();
+        return;
+      }
+      const pipWin = await window.documentPictureInPicture.requestWindow({
+        width: 240,
+        height: 115
+      });
+      document.querySelectorAll("style").forEach((s) => {
+        pipWin.document.head.appendChild(s.cloneNode(true));
+      });
+      goalBox.style.display = "none";
+      pipBtn.textContent = "Đóng nổi";
+      pipWin.document.body.appendChild(widgetEl);
+
+      pipWin.addEventListener("pagehide", () => {
+        goalBox.style.display = "flex";
+        pipBtn.textContent = "Nổi";
+        document.body.appendChild(widgetEl);
+      });
+    });
+
+    setInterval(render, 500);
+    render();
+  </script>
+</body>
+</html>
